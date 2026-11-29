@@ -1,4 +1,4 @@
-﻿# setup-minikube.ps1 - se corre UNA vez por equipo (Windows 10/11 con Docker Desktop abierto).
+# setup-minikube.ps1 - se corre UNA vez por equipo (Windows 10/11 con Docker Desktop abierto).
 # Instala Minikube, kubectl, Helm y OpenTofu con winget y crea el cluster de BarberForge.
 #   Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
 #   .\scripts\setup-minikube.ps1
@@ -50,6 +50,21 @@ minikube @argumentos
 if ($LASTEXITCODE -ne 0) { Fallar "minikube start fallo. Revisa el mensaje de arriba (memoria de Docker Desktop, virtualizacion)." }
 minikube addons enable ingress
 minikube addons enable metrics-server
+
+# Registra host.minikube.internal en CoreDNS (en versiones recientes solo queda en /etc/hosts del nodo).
+$hostIp = (docker exec minikube awk '/host\.minikube\.internal/ {print $1; exit}' /etc/hosts 2>$null | Out-String).Trim()
+if ($hostIp) {
+  $cm = kubectl get configmap coredns -n kube-system -o json | ConvertFrom-Json
+  if ($cm -and ($cm.data.Corefile -notmatch [regex]::Escape("$hostIp host.minikube.internal"))) {
+    $limpio = [regex]::Replace($cm.data.Corefile, '(?ms)^[ \t]*hosts[ \t]*\{[^}]*host\.minikube\.internal[^}]*\}\r?\n?', '')
+    $bloque = "    ready`n    hosts {`n       $hostIp host.minikube.internal`n       fallthrough`n    }"
+    $cm.data.Corefile = [regex]::Replace($limpio, '(?m)^[ \t]*ready[ \t]*\r?$', $bloque, 1)
+    $cm | ConvertTo-Json -Depth 10 | kubectl replace -f - | Out-Null
+    kubectl rollout restart deployment/coredns -n kube-system | Out-Null
+    kubectl rollout status deployment/coredns -n kube-system --timeout=60s | Out-Null
+    Write-Host "  [OK] CoreDNS configurado: host.minikube.internal -> $hostIp" -ForegroundColor Green
+  }
+}
 
 Write-Host "`n=== [4/4] Verificacion ===" -ForegroundColor Cyan
 kubectl get nodes

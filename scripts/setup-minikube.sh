@@ -42,6 +42,43 @@ minikube start --driver=docker --cpus="$CPUS" --memory="$MEMORIA" $CNI
 minikube addons enable ingress
 minikube addons enable metrics-server
 
+# Registra host.minikube.internal en CoreDNS (en versiones recientes solo queda en /etc/hosts del nodo).
+HOST_IP="$(docker exec minikube awk '/host\.minikube\.internal/ {print $1; exit}' /etc/hosts 2>/dev/null | tr -d '\r' || true)"
+if [ -n "$HOST_IP" ]; then
+  COREFILE="$(kubectl get configmap coredns -n kube-system -o go-template='{{.data.Corefile}}')"
+  if ! printf '%s\n' "$COREFILE" | grep -qF "$HOST_IP host.minikube.internal"; then
+    TMP_PATCH="$(mktemp)"
+    {
+      echo "data:"
+      echo "  Corefile: |"
+      printf '%s\n' "$COREFILE" | awk -v ip="$HOST_IP" '
+        /^[[:space:]]*hosts[[:space:]]*\{/ { en_hosts=1; bloque="    " $0 ORS; next }
+        en_hosts {
+          bloque = bloque "    " $0 ORS
+          if ($0 ~ /\}/) {
+            en_hosts=0
+            if (bloque !~ /host\.minikube\.internal/) printf "%s", bloque
+          }
+          next
+        }
+        /^[[:space:]]*ready[[:space:]]*$/ {
+          print "    " $0
+          print "        hosts {"
+          print "           " ip " host.minikube.internal"
+          print "           fallthrough"
+          print "        }"
+          next
+        }
+        { print "    " $0 }
+      '
+    } > "$TMP_PATCH"
+    kubectl patch configmap coredns -n kube-system --patch-file "$TMP_PATCH" >/dev/null
+    rm -f "$TMP_PATCH"
+    kubectl rollout restart deployment/coredns -n kube-system >/dev/null
+    kubectl rollout status deployment/coredns -n kube-system --timeout=60s >/dev/null
+  fi
+fi
+
 echo "=== [4/4] Verificación ==="
 kubectl get nodes
 helm version --short

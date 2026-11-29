@@ -1,4 +1,4 @@
-﻿# levantar-plataforma.ps1 - levanta (o actualiza) toda la plataforma: Minikube + OpenTofu.
+# levantar-plataforma.ps1 - levanta (o actualiza) toda la plataforma: Minikube + OpenTofu.
 # OpenTofu crea Ollama en Docker Desktop, los namespaces, los secretos y Argo CD; Argo CD despliega la app
 # leyendo el repositorio de GitHub.
 #   .\scripts\levantar-plataforma.ps1
@@ -23,6 +23,21 @@ if ($LASTEXITCODE -ne 0) {
   Write-Host "  [OK] ya esta corriendo" -ForegroundColor Green
 }
 kubectl config use-context minikube | Out-Null
+
+# Asegura que CoreDNS resuelva host.minikube.internal hacia el host para llegar a Ollama.
+$hostIp = (docker exec minikube awk '/host\.minikube\.internal/ {print $1; exit}' /etc/hosts 2>$null | Out-String).Trim()
+if ($hostIp) {
+  $cm = kubectl get configmap coredns -n kube-system -o json | ConvertFrom-Json
+  if ($cm -and ($cm.data.Corefile -notmatch [regex]::Escape("$hostIp host.minikube.internal"))) {
+    $limpio = [regex]::Replace($cm.data.Corefile, '(?ms)^[ \t]*hosts[ \t]*\{[^}]*host\.minikube\.internal[^}]*\}\r?\n?', '')
+    $bloque = "    ready`n    hosts {`n       $hostIp host.minikube.internal`n       fallthrough`n    }"
+    $cm.data.Corefile = [regex]::Replace($limpio, '(?m)^[ \t]*ready[ \t]*\r?$', $bloque, 1)
+    $cm | ConvertTo-Json -Depth 10 | kubectl replace -f - | Out-Null
+    kubectl rollout restart deployment/coredns -n kube-system | Out-Null
+    kubectl rollout status deployment/coredns -n kube-system --timeout=60s | Out-Null
+    Write-Host "  [OK] CoreDNS configurado: host.minikube.internal -> $hostIp" -ForegroundColor Green
+  }
+}
 
 $vars = Join-Path $tofuDir "terraform.tfvars"
 if (-not (Test-Path $vars)) {
