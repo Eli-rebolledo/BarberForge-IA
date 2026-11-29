@@ -2,11 +2,11 @@
 entorno: dev
 imagenes:
   api:
-    tag: 680615b94bac1799a4c13be1dba7ef7874eed45f # actualizado por el pipeline (job «gitops»)
+    tag: f22f8f27970ae6e62462159f5736726883bc5531 # actualizado por el pipeline (job «gitops»)
   web:
-    tag: 680615b94bac1799a4c13be1dba7ef7874eed45f # actualizado por el pipeline (job «gitops»)
+    tag: f22f8f27970ae6e62462159f5736726883bc5531 # actualizado por el pipeline (job «gitops»)
   voz:
-    tag: 680615b94bac1799a4c13be1dba7ef7874eed45f # el pipeline lo cambia por el SHA en el primer push a main con la feature 012
+    tag: f22f8f27970ae6e62462159f5736726883bc5531 # el pipeline lo cambia por el SHA en el primer push a main con la feature 012
 barberia:
   publicUrl: http://barberforge.local
 api:
